@@ -74,6 +74,14 @@ class DataCollector:
             # the market without depending on the stock's price or volume scale.
             bars['momentum_10'] = close.pct_change(periods=10, fill_method=None)
             bars['relative_volume_20'] = bars['volume'] / bars['volume_sma_20'].replace(0, float('nan'))
+            ema_12 = close.ewm(span=12, adjust=False, min_periods=12).mean()
+            ema_26 = close.ewm(span=26, adjust=False, min_periods=26).mean()
+            bars['ppo_12_26'] = 100 * (ema_12 - ema_26) / ema_26.replace(0, float('nan'))
+            middle_band = close.rolling(20).mean()
+            band_std = close.rolling(20).std(ddof=0)
+            lower_band = middle_band - 2 * band_std
+            band_width = 4 * band_std
+            bars['bollinger_percent_b_20'] = (close - lower_band) / band_width.replace(0, float('nan'))
             changes = close.diff()
             avg_gain = changes.clip(lower=0).rolling(14).mean()
             avg_loss = -changes.clip(upper=0).rolling(14).mean()

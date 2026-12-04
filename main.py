@@ -1,5 +1,6 @@
 # main.py
 import time
+from itertools import combinations
 import matplotlib.pyplot as plt
 import pandas as pd
 
@@ -20,7 +21,7 @@ def main():
     # 1. Initialize your classes (connections happen inside them)
     data_collector = DataCollector()
     trader = PaperTrader()
-    strategy = STRATEGIES[SELECTED_STRATEGY](learning_rate=0.01, num_iterations=10000)
+    strategy = STRATEGIES[SELECTED_STRATEGY](learning_rate=0.1, num_iterations=30000)
 
     plt.ion()  # Turn on interactive mode for live plotting
 
@@ -46,7 +47,7 @@ def main():
                 else:
                     df_symbol = df
 
-                """
+                
                 # Plotting
                 plt.figure(figsize=(10, 4))
                 plt.plot(df_symbol.index, df_symbol['close'], label=f"{symbol} Close", color='blue')
@@ -60,7 +61,7 @@ def main():
                 plt.draw()
                 plt.pause(2)  # Pauses for 2 seconds before showing the next stock
                 plt.close()   # Closes the window so it doesn't clutter your screen
-                """
+                
 
                 # Train the selected strategy on the next available trading day.
                 if 'return' in df_symbol.columns:
@@ -71,8 +72,16 @@ def main():
                     else:
                         df_symbol['target'] = next_return
                     feature_columns = ['momentum_10', 'rsi_14',
-                                       'volatility_20', 'price_range', 'relative_volume_20']
-                    X = df_symbol.loc[next_return.notna(), feature_columns].dropna()
+                                       'volatility_20', 'price_range', 'relative_volume_20',
+                                       'ppo_12_26', 'bollinger_percent_b_20']
+                    X = df_symbol.loc[next_return.notna(), feature_columns].dropna().copy()
+                    # Add powers and pairwise interactions before scaling all
+                    # columns using training-set statistics below.
+                    for column in feature_columns:
+                        X[f'{column}_squared'] = X[column] ** 2
+                        X[f'{column}_cubed'] = X[column] ** 3
+                    for left, right in combinations(feature_columns, 2):
+                        X[f'{left}_x_{right}'] = X[left] * X[right]
                     y = df_symbol['target'].loc[X.index]
 
                     train_end = int(len(X) * 0.6)
@@ -97,7 +106,6 @@ def main():
                     X_train = (X_train - X_train_mean) / X_train_std
                     X_test = (X_test - X_train_mean) / X_train_std
 
-                    print(X_train.tail())
 
                     # Fit the selected model.
                     strategy.fit(X_train, y_train)

@@ -38,8 +38,8 @@ class LogisticRegression(Strategy):
             self.weights -= self.learning_rate * dw
             self.bias -= self.learning_rate * db
 
-            # print weights every 100 iterations
-            if _ % 100 == 0:
+            # print weights every 1000 iterations
+            if _ % 1000 == 0:
                 print(f"Iteration {_}: Weights = {self.weights.to_dict()}, Bias = {self.bias:.6f}")
 
             # print the loss every 100 iterations
