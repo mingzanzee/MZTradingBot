@@ -1,9 +1,11 @@
 import math
 
 import pandas as pd
+from strategy import Strategy
 
 
-class LogisticRegression:
+class LogisticRegression(Strategy):
+    target_kind = 'direction'
     def __init__(self, learning_rate=0.1, num_iterations=1000):
         self.learning_rate = learning_rate
         self.num_iterations = num_iterations

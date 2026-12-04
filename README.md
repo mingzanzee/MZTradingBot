@@ -1,10 +1,24 @@
 # MZTradingBot
-A trading bot project to fiddle with stocks and neural networks
 
+A trading bot project for experimenting with stock data and prediction models.
+
+## Data and target
+
+- `main.py` requests roughly three years of daily bars from Alpaca's IEX feed. IEX covers one exchange, so prices and particularly volume differ from consolidated market data; SIP is not available to this project.
+- Requests use split-adjusted prices and volume, avoiding artificial returns around stock splits. They do not adjust for dividends or other corporate actions, so these can still affect returns.
+- Daily requests conservatively exclude the entire current New York calendar date, even after market close, to avoid incomplete daily bars. The latest available completed bar can therefore be from the previous trading day.
+- Features use the current and earlier bars only. Logistic regression predicts whether the next available trading day's close-to-close return is positive; linear regression predicts its numerical value. The last bar has no known next-day label and is excluded.
+- A forecast using a completed daily bar is available only after that bar is complete. Its close-to-close target is an analytical forecast, not an achievable trading return: a trade placed after observing the close cannot assume a fill at that close. A trading backtest needs explicit entry and exit times, prices, and costs.
+
+## Evaluation
+
+Choose the model with `SELECTED_STRATEGY` in `main.py`. Data is sorted chronologically and split into 60% training, 20% validation, and 20% final holdout. Rows immediately before a split are excluded from the earlier partition because their labels use the next bar. Feature normalization uses training statistics only.
+
+`EVALUATION_SET` defaults to `validation` for model and feature experiments. Set it to `holdout` for a final evaluation after choices are made; repeated tuning against the holdout makes it less independent. The current split is a single time period, so use multiple chronological validation windows before relying on a result. Earlier experiments used the latest test period for model selection; the new holdout is not necessarily independent of those experiments.
+
+Logistic regression reports accuracy and an always-down baseline. Linear regression reports mean squared error against a training-mean baseline and also compares direction accuracy with an always-down baseline. Neither metric alone establishes trading profitability.
 
 ## Strategies tried
-Logistic Regression:
-- Training Accuracy and Model Accuracy both ~ 50%, no better than random choice
-- Tried with different learing rates and epochs as well
-- Normalised the features 
-- Changed the features
+
+- Logistic regression: previous minute-bar experiments produced training and test accuracy near 50%, with little improvement over an always-down baseline.
+- Linear regression: previous minute-bar experiments did not improve meaningfully on a constant-return baseline.

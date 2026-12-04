@@ -4,15 +4,23 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 from LogisticRegression import LogisticRegression
+from LinearRegression import LinearRegression
 from data import DataCollector
 from trader import PaperTrader
-from strategy import Strategy  # your neural network class
+
+# Change to "linear" to predict the next return instead of its direction.
+SELECTED_STRATEGY = "logistic"
+STRATEGIES = {"logistic": LogisticRegression, "linear": LinearRegression}
+# Use validation while choosing models; inspect the holdout only for a final evaluation.
+EVALUATION_SET = "validation"  # "validation" or "holdout"
 
 def main():
+    if EVALUATION_SET not in {"validation", "holdout"}:
+        raise ValueError("EVALUATION_SET must be 'validation' or 'holdout'")
     # 1. Initialize your classes (connections happen inside them)
     data_collector = DataCollector()
     trader = PaperTrader()
-    strategy = LogisticRegression(learning_rate = 0.01, num_iterations=10000)  # Initialize your strategy (Logistic Regression)
+    strategy = STRATEGIES[SELECTED_STRATEGY](learning_rate=0.01, num_iterations=10000)
 
     plt.ion()  # Turn on interactive mode for live plotting
 
@@ -23,9 +31,9 @@ def main():
     while True:
         for symbol in WATCHLIST:
             try:
-                # Fetch 1 day of 1-minute data with features for the current symbol
-                lookback_days = 20
-                df = data_collector.get_bars_with_features(symbol, lookback_days=lookback_days, timeframe="minute")
+                # Use several years of daily bars for next-trading-day predictions.
+                lookback_days = 3 * 365
+                df = data_collector.get_bars_with_features(symbol, lookback_days=lookback_days, timeframe="day")
                 
                 if df.empty:
                     print(f"[{symbol}] No data returned (market might be closed).")
@@ -38,11 +46,11 @@ def main():
                 else:
                     df_symbol = df
 
-
+                """
                 # Plotting
                 plt.figure(figsize=(10, 4))
                 plt.plot(df_symbol.index, df_symbol['close'], label=f"{symbol} Close", color='blue')
-                plt.title(f"{symbol} - Past {lookback_days} Day(s) (1-min bars)")
+                plt.title(f"{symbol} - Past {lookback_days} Day(s) (daily bars)")
                 plt.xlabel("Time (UTC)")
                 plt.ylabel("Price ($)")
                 plt.legend()
@@ -52,27 +60,35 @@ def main():
                 plt.draw()
                 plt.pause(2)  # Pauses for 2 seconds before showing the next stock
                 plt.close()   # Closes the window so it doesn't clutter your screen
+                """
 
-                # train the LogReg
-                # Assuming you have a target variable 'y' in your DataFrame for training
+                # Train the selected strategy on the next available trading day.
                 if 'return' in df_symbol.columns:
-                    # Predict whether the next bar's return will be positive.
                     df_symbol = df_symbol.sort_index().copy()
                     next_return = df_symbol['return'].shift(-1)
-                    df_symbol['target'] = (next_return > 0).astype(int)
+                    if strategy.target_kind == 'direction':
+                        df_symbol['target'] = (next_return > 0).astype(int)
+                    else:
+                        df_symbol['target'] = next_return
                     feature_columns = ['momentum_10', 'rsi_14',
                                        'volatility_20', 'price_range', 'relative_volume_20']
                     X = df_symbol.loc[next_return.notna(), feature_columns].dropna()
                     y = df_symbol['target'].loc[X.index]
 
-                    train_percentage = 0.8
-                    train_size = int(len(X) * train_percentage)
-                    # Exclude the boundary row: its target uses the first test bar.
-                    X_train, X_test = X.iloc[:max(0, train_size - 1)], X.iloc[train_size:]
-                    y_train, y_test = y.iloc[:max(0, train_size - 1)], y.iloc[train_size:]
+                    train_end = int(len(X) * 0.6)
+                    validation_end = int(len(X) * 0.8)
+                    # The last row before a boundary uses a later bar as its label.
+                    X_train, y_train = X.iloc[:max(0, train_end - 1)], y.iloc[:max(0, train_end - 1)]
+                    if EVALUATION_SET == "validation":
+                        X_test, y_test = X.iloc[train_end:max(train_end, validation_end - 1)], y.iloc[train_end:max(train_end, validation_end - 1)]
+                    else:
+                        X_test, y_test = X.iloc[validation_end:], y.iloc[validation_end:]
+                    if len(X_train) < 2 or X_test.empty:
+                        raise ValueError("Not enough complete bars for training and evaluation")
+                    print(f"[{symbol}] Evaluating on {EVALUATION_SET} ({len(X_test)} rows)")
 
-                    # show ratio of data
-                    print(df_symbol.groupby(y_train).size() / len(y_train))
+                    if strategy.target_kind == 'direction':
+                        print(y_train.value_counts(normalize=True))
 
                     # Do normalization on training data and apply the same transformation to test data
                     X_train_mean = X_train.mean()
@@ -83,29 +99,34 @@ def main():
 
                     print(X_train.tail())
 
-                    # Fit the logistic regression model
+                    # Fit the selected model.
                     strategy.fit(X_train, y_train)
 
                     # Make predictions
                     predictions = strategy.predict(X_test)
                     print(f"[{symbol}] Predictions: {predictions.tail()}")
 
-                    # evaluate training accuracy
-                    train_accuracy = (strategy.predict(X_train) == y_train).mean()
-                    print(f"[{symbol}] Training accuracy: {train_accuracy:.2%}")
+                    if strategy.target_kind == 'direction':
+                        train_accuracy = (strategy.predict(X_train) == y_train).mean()
+                        print(f"[{symbol}] Training accuracy: {train_accuracy:.2%}")
+                        print(f"[{symbol}] Model accuracy: {(predictions == y_test).mean():.2%}")
+                        print("Test class proportions:")
+                        print(y_test.value_counts(normalize=True))
+                        print("Model prediction proportions:")
+                        print(predictions.value_counts(normalize=True))
+                        print(f"Always-down test accuracy: {(y_test == 0).mean():.2%}")
+                    else:
+                        train_mse = ((strategy.predict(X_train) - y_train) ** 2).mean()
+                        test_mse = ((predictions - y_test) ** 2).mean()
+                        baseline_mse = ((y_train.mean() - y_test) ** 2).mean()
+                        print(f"[{symbol}] Training MSE: {train_mse:.8f}")
+                        print(f"[{symbol}] Test MSE: {test_mse:.8f}")
+                        print(f"[{symbol}] Training-mean baseline test MSE: {baseline_mse:.8f}")
+                        predicted_direction = (predictions > 0).astype(int)
+                        actual_direction = (y_test > 0).astype(int)
 
-                    # evaluate test accuracy
-                    accuracy = (predictions == y_test).mean()
-                    print(f"[{symbol}] Model accuracy: {accuracy:.2%}")
-
-                    # compare with always-predict-down baseline
-                    print("Test class proportions:")
-                    print(y_test.value_counts(normalize=True))
-
-                    print("Model prediction proportions:")
-                    print(predictions.value_counts(normalize=True))
-
-                    print(f"Always-down test accuracy: {(y_test == 0).mean():.2%}")
+                        print(f"Direction accuracy: {(predicted_direction == actual_direction).mean():.2%}")
+                        print(f"Always-down baseline: {(actual_direction == 0).mean():.2%}")
             except Exception as e:
                 print(f"Error processing {symbol}: {e}")
 

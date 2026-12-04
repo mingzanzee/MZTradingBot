@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import pandas as pd
 
-from alpaca.data.enums import DataFeed
+from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
-from alpaca.data.timeframe import TimeFrame
+from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 import env
 
@@ -26,6 +27,12 @@ class DataCollector:
             tf = timeframe
 
         end = datetime.now(timezone.utc) # Use timezone-aware datetimes
+        if tf.unit == TimeFrameUnit.Day:
+            # Exclude the entire current New York date, even after the close.
+            # Daily bar timestamps are the start of the day in New York.
+            local_now = end.astimezone(ZoneInfo('America/New_York'))
+            local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+            end = local_midnight.astimezone(timezone.utc) - timedelta(microseconds=1)
         start = end - timedelta(days=lookback_days)
         
         # Debug print to ensure the import and object creation works
@@ -36,7 +43,8 @@ class DataCollector:
             timeframe=tf,
             start=start,
             end=end,
-            feed = DataFeed.IEX
+            feed=DataFeed.IEX,
+            adjustment=Adjustment.SPLIT
         )
         
         bars = self.client.get_stock_bars(request)
