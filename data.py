@@ -1,8 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import pandas as pd
+
 from alpaca.data.enums import DataFeed
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
+
 import env
 
 class DataCollector:
@@ -55,17 +58,25 @@ class DataCollector:
             returns = close.pct_change(fill_method=None)
             bars['return'] = returns
             bars['volatility_20'] = returns.rolling(20).std()
-            bars['sma_20'] = close.rolling(20).mean()
             bars['sma_50'] = close.rolling(50).mean()
             bars['ema_20'] = close.ewm(span=20, adjust=False, min_periods=20).mean()
             bars['price_range'] = (bars['high'] - bars['low']) / close.replace(0, float('nan'))
             bars['volume_sma_20'] = bars['volume'].rolling(20).mean()
+            # Use relative measures so features describe different aspects of
+            # the market without depending on the stock's price or volume scale.
+            bars['momentum_10'] = close.pct_change(periods=10, fill_method=None)
+            bars['relative_volume_20'] = bars['volume'] / bars['volume_sma_20'].replace(0, float('nan'))
+            changes = close.diff()
+            avg_gain = changes.clip(lower=0).rolling(14).mean()
+            avg_loss = -changes.clip(upper=0).rolling(14).mean()
+            total_change = avg_gain + avg_loss
+            bars['rsi_14'] = 100 * avg_gain / total_change.replace(0, float('nan'))
+            bars.loc[total_change == 0, 'rsi_14'] = 50
             return bars
 
         if 'symbol' in result.index.names:
             # Transform each symbol independently without changing the index shape.
             parts = [transform(group) for _, group in result.groupby(level='symbol', sort=False)]
-            import pandas as pd
             return pd.concat(parts).reindex(result.index)
         return transform(result).reindex(result.index)
 
