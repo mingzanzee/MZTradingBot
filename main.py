@@ -6,12 +6,15 @@ import pandas as pd
 
 from LogisticRegression import LogisticRegression
 from LinearRegression import LinearRegression
+from NeuralNetwork import NeuralNetwork
+from MultiTaskNeuralNetwork import MultiTaskNeuralNetwork
 from data import DataCollector
 from trader import PaperTrader
 
-# Change to "linear" to predict the next return instead of its direction.
-SELECTED_STRATEGY = "logistic"
-STRATEGIES = {"logistic": LogisticRegression, "linear": LinearRegression}
+# Select "multitask", "neural", "logistic", or "linear".
+SELECTED_STRATEGY = "multitask"
+STRATEGIES = {"logistic": LogisticRegression, "linear": LinearRegression,
+              "neural": NeuralNetwork, "multitask": MultiTaskNeuralNetwork}
 # Use validation while choosing models; inspect the holdout only for a final evaluation.
 EVALUATION_SET = "validation"  # "validation" or "holdout"
 # Elastic net strengths for logistic regression; zero disables each penalty.
@@ -25,6 +28,11 @@ def main():
     data_collector = DataCollector()
     trader = PaperTrader()
     strategy_options = {"learning_rate": 0.1, "num_iterations": 10000}
+    if SELECTED_STRATEGY in {"neural", "multitask"}:
+        strategy_options = {"learning_rate": 0.01, "num_iterations": 2000,
+                            "hidden_units": 16, "random_state": 42}
+    if SELECTED_STRATEGY == "multitask":
+        strategy_options['magnitude_loss_weight'] = 0.25
     if SELECTED_STRATEGY == "logistic":
         strategy_options.update(l1_strength=L1_STRENGTH, l2_strength=L2_STRENGTH)
     strategy = STRATEGIES[SELECTED_STRATEGY](**strategy_options)
@@ -73,7 +81,7 @@ def main():
                 if 'return' in df_symbol.columns:
                     df_symbol = df_symbol.sort_index().copy()
                     next_return = df_symbol['return'].shift(-1)
-                    if strategy.target_kind == 'direction':
+                    if strategy.target_kind in {'direction', 'multi'}:
                         df_symbol['target'] = (next_return > 0).astype(int)
                     else:
                         df_symbol['target'] = next_return
@@ -89,6 +97,7 @@ def main():
                     for left, right in combinations(feature_columns, 2):
                         X[f'{left}_x_{right}'] = X[left] * X[right]
                     y = df_symbol['target'].loc[X.index]
+                    magnitude = next_return.abs().loc[X.index]
 
                     train_end = int(len(X) * 0.6)
                     validation_end = int(len(X) * 0.8)
@@ -102,28 +111,36 @@ def main():
                         raise ValueError("Not enough complete bars for training and evaluation")
                     print(f"[{symbol}] Evaluating on {EVALUATION_SET} ({len(X_test)} rows)")
 
-                    if strategy.target_kind == 'direction':
+                    if strategy.target_kind in {'direction', 'multi'}:
                         print(y_train.value_counts(normalize=True))
 
                     # Do normalization on training data and apply the same transformation to test data
                     X_train_mean = X_train.mean()
                     X_train_std = X_train.std().replace(0, 1)
-                    print(f"[{symbol}] Training feature correlations:\n{X_train.corr()}")
+                    
                     X_train = (X_train - X_train_mean) / X_train_std
                     X_test = (X_test - X_train_mean) / X_train_std
 
 
                     # Fit the selected model.
-                    strategy.fit(X_train, y_train)
+                    if strategy.target_kind == 'multi':
+                        train_targets = pd.DataFrame({'direction': y_train,
+                                                      'magnitude': magnitude.loc[y_train.index]})
+                        strategy.fit(X_train, train_targets)
+                    else:
+                        strategy.fit(X_train, y_train)
 
                     # Make predictions
                     predictions = strategy.predict(X_test)
                     print(f"[{symbol}] Predictions: {predictions.tail()}")
 
-                    if strategy.target_kind == 'direction':
+                    if strategy.target_kind in {'direction', 'multi'}:
                         train_accuracy = (strategy.predict(X_train) == y_train).mean()
                         print(f"[{symbol}] Training accuracy: {train_accuracy:.2%}")
                         print(f"[{symbol}] Model accuracy: {(predictions == y_test).mean():.2%}")
+                        train_probabilities = strategy.predict_proba(X_train)
+                        train_bce = strategy.binary_cross_entropy(y_train, train_probabilities)
+                        print(f"[{symbol}] Training direction BCE: {train_bce:.6f}")
                         probabilities = strategy.predict_proba(X_test)
                         baseline = pd.Series(y_train.mean(), index=y_test.index)
                         model_bce = strategy.binary_cross_entropy(y_test, probabilities)
@@ -135,6 +152,28 @@ def main():
                         print("Model prediction proportions:")
                         print(predictions.value_counts(normalize=True))
                         print(f"Always-down test accuracy: {(y_test == 0).mean():.2%}")
+                        if strategy.target_kind == 'multi':
+                            output_predictions = strategy.predict_outputs(X_test)
+                            print(f"[{symbol}] {EVALUATION_SET.capitalize()} output predictions:\n"
+                                  f"{output_predictions.tail()}")
+                            magnitude_predictions = output_predictions['magnitude']
+                            magnitude_train_predictions = strategy.predict_outputs(X_train)['magnitude']
+                            magnitude_train = magnitude.loc[y_train.index]
+                            magnitude_test = magnitude.loc[y_test.index]
+                            magnitude_baseline = magnitude_train.mean()
+                            train_error = magnitude_train_predictions - magnitude_train
+                            test_error = magnitude_predictions - magnitude_test
+                            baseline_error = magnitude_baseline - magnitude_test
+                            print(f"[{symbol}] Training magnitude MAE: {train_error.abs().mean():.6f}")
+                            print(f"[{symbol}] {EVALUATION_SET.capitalize()} magnitude MAE: "
+                                  f"{test_error.abs().mean():.6f}")
+                            print(f"[{symbol}] Training-mean magnitude baseline {EVALUATION_SET} MAE: "
+                                  f"{baseline_error.abs().mean():.6f}")
+                            print(f"[{symbol}] Training magnitude MSE: {(train_error ** 2).mean():.8f}")
+                            print(f"[{symbol}] {EVALUATION_SET.capitalize()} magnitude MSE: "
+                                  f"{(test_error ** 2).mean():.8f}")
+                            print(f"[{symbol}] Training-mean magnitude baseline {EVALUATION_SET} MSE: "
+                                  f"{(baseline_error ** 2).mean():.8f}")
                     else:
                         train_mse = ((strategy.predict(X_train) - y_train) ** 2).mean()
                         test_mse = ((predictions - y_test) ** 2).mean()

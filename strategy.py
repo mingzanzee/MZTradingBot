@@ -7,7 +7,7 @@ class Strategy(ABC):
     @property
     @abstractmethod
     def target_kind(self):
-        """Either 'direction' for classification or 'return' for regression."""
+        """'direction', 'return', or 'multi' for a multi-output model."""
 
     @abstractmethod
     def fit(self, X, y):
