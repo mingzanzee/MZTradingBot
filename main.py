@@ -14,6 +14,9 @@ SELECTED_STRATEGY = "logistic"
 STRATEGIES = {"logistic": LogisticRegression, "linear": LinearRegression}
 # Use validation while choosing models; inspect the holdout only for a final evaluation.
 EVALUATION_SET = "validation"  # "validation" or "holdout"
+# Elastic net strengths for logistic regression; zero disables each penalty.
+L1_STRENGTH = 0
+L2_STRENGTH = 0
 
 def main():
     if EVALUATION_SET not in {"validation", "holdout"}:
@@ -21,7 +24,10 @@ def main():
     # 1. Initialize your classes (connections happen inside them)
     data_collector = DataCollector()
     trader = PaperTrader()
-    strategy = STRATEGIES[SELECTED_STRATEGY](learning_rate=0.1, num_iterations=30000)
+    strategy_options = {"learning_rate": 0.1, "num_iterations": 10000}
+    if SELECTED_STRATEGY == "logistic":
+        strategy_options.update(l1_strength=L1_STRENGTH, l2_strength=L2_STRENGTH)
+    strategy = STRATEGIES[SELECTED_STRATEGY](**strategy_options)
 
     plt.ion()  # Turn on interactive mode for live plotting
 
@@ -118,6 +124,12 @@ def main():
                         train_accuracy = (strategy.predict(X_train) == y_train).mean()
                         print(f"[{symbol}] Training accuracy: {train_accuracy:.2%}")
                         print(f"[{symbol}] Model accuracy: {(predictions == y_test).mean():.2%}")
+                        probabilities = strategy.predict_proba(X_test)
+                        baseline = pd.Series(y_train.mean(), index=y_test.index)
+                        model_bce = strategy.binary_cross_entropy(y_test, probabilities)
+                        baseline_bce = strategy.binary_cross_entropy(y_test, baseline)
+                        print(f"[{symbol}] {EVALUATION_SET.capitalize()} BCE: {model_bce:.6f}")
+                        print(f"[{symbol}] Training-mean baseline {EVALUATION_SET} BCE: {baseline_bce:.6f}")
                         print("Test class proportions:")
                         print(y_test.value_counts(normalize=True))
                         print("Model prediction proportions:")

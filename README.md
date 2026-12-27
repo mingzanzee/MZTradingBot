@@ -17,9 +17,12 @@ Choose the model with `SELECTED_STRATEGY` in `main.py`. Data is sorted chronolog
 
 `EVALUATION_SET` defaults to `validation` for model and feature experiments. Set it to `holdout` for a final evaluation after choices are made; repeated tuning against the holdout makes it less independent. The current split is a single time period, so use multiple chronological validation windows before relying on a result. Earlier experiments used the latest test period for model selection; the new holdout is not necessarily independent of those experiments.
 
-Logistic regression reports accuracy and an always-down baseline. Linear regression reports mean squared error against a training-mean baseline and also compares direction accuracy with an always-down baseline. Neither metric alone establishes trading profitability.
+Logistic regression reports accuracy and an always-down baseline, plus evaluation BCE and a constant-probability BCE baseline using the training positive-class proportion. Lower BCE is better; these evaluation losses do not include regularization. Linear regression reports mean squared error against a training-mean baseline and also compares direction accuracy with an always-down baseline. Neither metric alone establishes trading profitability.
+
+For logistic regression, `L1_STRENGTH` and `L2_STRENGTH` in `main.py` independently control elastic net regularization; set either to zero to disable that penalty. The optimized objective is mean BCE plus `L1_STRENGTH * sum(abs(weights))` plus `L2_STRENGTH / 2 * sum(weights ** 2)`. The bias is not penalized. Logs show unpenalized training BCE and the penalized objective separately. These settings do not apply to linear regression. Choose strengths using validation data, not the final holdout.
 
 ## Strategies tried
 
 - Logistic regression: previous minute-bar experiments produced training and test accuracy near 50%, with little improvement over an always-down baseline.
 - Linear regression: previous minute-bar experiments did not improve meaningfully on a constant-return baseline.
+- Both regressions with regularization: Regularization only made the accuracies worse
